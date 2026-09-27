@@ -7,18 +7,27 @@ import {
 import { requireAdmin, requireUser, sql } from "../_lib.js";
 
 // GET  /api/candidates?ortho_id=&batch=  — one ortho's candidates, in rank
-//        order, each carrying THIS reviewer's own verdict. Without `batch`,
-//        the ortho's most recent batch. Any signed-in user.
+//        order, each carrying its CURRENT verdict: the most recent review row
+//        of any reviewer. Without `batch`, the ortho's most recent batch. Any
+//        signed-in user.
 // GET  /api/candidates?summary=1         — per-ortho candidate/reviewed counts
-//        for the review-mode toggle and progress display. Any signed-in user.
+//        for the review-mode toggle and progress display, counting a candidate
+//        as reviewed when anyone has reviewed it. Any signed-in user.
 // POST /api/candidates                   — admin-only bulk insert of one
 //        pipeline batch; idempotent on (batch, ortho_id, rank).
 //
-// Two things are deliberately never selected into a reviewer-facing response:
-// `score`, and any other reviewer's verdict. The review is blind, so a second
-// pass is an independent opinion rather than an agreement with the first (see
-// src/candidates/model.ts). Keeping them out of the SQL — not out of the UI —
-// means they cannot leak through a devtools network tab either.
+// Verdicts are shared, the way hut labels are: one annotator reviews, and the
+// owner (or anyone else signed in) opens the app and sees what she decided.
+// Writes are still per reviewer (candidate_reviews keeps one row per reviewer
+// per candidate, see api/candidates/[id]/review.ts), so when two people have
+// judged the same box the read shows the newer call, and the admin export
+// still returns every row.
+//
+// `score` is deliberately never selected into a reviewer-facing response:
+// showing the pipeline's own confidence would bias the review. Keeping it out
+// of the SQL — not out of the UI — means it cannot leak through a devtools
+// network tab either. `labels_visible` stays admin-export-only for the same
+// reason.
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   const userId = await requireUser(req, res);
   if (!userId) return;
@@ -40,11 +49,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         )
         select c.ortho_id,
                count(*)::int as candidate_count,
-               count(r.candidate_id)::int as reviewed_count
+               count(*) filter (
+                 where exists (
+                   select 1 from candidate_reviews r where r.candidate_id = c.id
+                 )
+               )::int as reviewed_count
         from candidates c
         join latest l on l.ortho_id = c.ortho_id and l.batch = c.batch
-        left join candidate_reviews r
-          on r.candidate_id = c.id and r.reviewer_id = ${userId}
         group by c.ortho_id
         order by c.ortho_id asc
       `;
@@ -81,9 +92,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       batch = latest[0].batch as string;
     }
 
-    // adj_* comes off the SAME left join as the verdict, so it is this
-    // reviewer's own correction and nobody else's — a box another reviewer
-    // moved is as invisible as their verdict. The proposal's own x/y/w/h stay
+    // The verdict and adj_* come off the SAME row: the newest review of each
+    // candidate, whoever wrote it, so a corrected box always travels with the
+    // call it was made under. reviewer_id breaks an exact reviewed_at tie so
+    // the answer is stable. The lateral subquery is served by the
+    // (candidate_id, reviewer_id) primary key. The proposal's own x/y/w/h stay
     // in the response too: the client draws the correction when there is one
     // (candidateBox) and still has the immutable proposal to fall back on, and
     // to roll back to if a write fails.
@@ -91,8 +104,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       select c.id, c.ortho_id, c.batch, c.rank, c.x, c.y, c.w, c.h,
              r.verdict, r.adj_x, r.adj_y, r.adj_w, r.adj_h
       from candidates c
-      left join candidate_reviews r
-        on r.candidate_id = c.id and r.reviewer_id = ${userId}
+      left join lateral (
+        select verdict, adj_x, adj_y, adj_w, adj_h
+        from candidate_reviews
+        where candidate_id = c.id
+        order by reviewed_at desc, reviewer_id desc
+        limit 1
+      ) r on true
       where c.ortho_id = ${orthoId} and c.batch = ${batch}
       order by c.rank asc
     `;

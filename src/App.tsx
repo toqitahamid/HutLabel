@@ -641,8 +641,18 @@ export default function App() {
         if (advanceTo) handleFocusCandidate(advanceTo);
       }
       try {
-        if (next === null) await candidateBackendRef.current.clearVerdict(candidateId);
-        else
+        if (next === null) {
+          const shown = await candidateBackendRef.current.clearVerdict(candidateId);
+          // Verdicts are shared on read and clearing only removes MY row, so
+          // another reviewer's call may now be the current one. Show it rather
+          // than a blank a reload would contradict — but only if the row still
+          // shows this clear (restoreVerdict's rule), so a verdict pressed
+          // while the DELETE was in flight is not overwritten.
+          if (shown)
+            setCandidates((cur) =>
+              restoreVerdict(cur, orthoId, candidateId, { verdict: null, box }, shown),
+            );
+        } else
           await candidateBackendRef.current.setVerdict(candidateId, next, {
             box: box ?? undefined,
             // What the reviewer could see at the moment of THIS call, read now

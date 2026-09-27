@@ -66,11 +66,16 @@ A research pipeline proposes boxes ("candidates"); a second annotator reviews
 them here and gives each one a verdict. Candidates live in their own tables and
 never touch `huts` or `/api/export`, so the hut ground truth is unaffected.
 
-The review is **blind**. In review mode the human hut boxes are hidden (not even
-fetched), hut editing is off, the sidebar's hut counts are blanked, the
-pipeline's score is never sent to the browser, and each reviewer sees only their
-own verdict — which is what makes two independent passes an agreement measure
-rather than an echo.
+Verdicts are **shared**, like hut labels: one annotator reviews, and every
+signed-in user sees each candidate's verdict (and corrected box) and the
+"reviewed N / M" counts, whoever made them. Each save still writes the saving
+user's own `candidate_reviews` row; when more than one person has judged a
+candidate, the app shows the most recent verdict, and `/api/candidates-export`
+(admin-only) returns every row. Clearing a verdict (Backspace) removes only your
+own row, so another reviewer's verdict on that candidate reappears. The
+pipeline's score is never sent to the browser, hut editing is off in review
+mode, and `L` hides the existing labels for a pass made without them (each
+verdict records which way that was set, as `labels_visible`).
 
 One known limit: `GET /api/orthos` returns a per-ortho `hut_count` to every
 signed-in user, and review mode does not change that route. So the counts are

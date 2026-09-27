@@ -1,13 +1,21 @@
-import { boxColumns, type Box, type Candidate, type CandidateSummary, type Verdict } from "../candidates/model";
+import {
+  adjustedBox,
+  boxColumns,
+  type Box,
+  type Candidate,
+  type CandidateSummary,
+  type ReviewState,
+  type Verdict,
+} from "../candidates/model";
 import { isCloudConfigured } from "./config";
 
 // The candidate-review persistence seam, shaped exactly like HutBackend next
 // door: an /api implementation for the real backend and an in-memory one so
 // `npm run dev` exercises the whole review flow with no Clerk and no Neon.
 //
-// Reads are per (ortho, batch) and always scoped to the CALLING reviewer —
-// `listCandidates` returns only this user's own verdicts, so the review stays
-// blind (see src/candidates/model.ts).
+// Reads are per (ortho, batch) and shared: `listCandidates` returns each
+// candidate's newest verdict whoever gave it, the way hut labels are visible to
+// every signed-in user. Writes are the caller's own (see src/candidates/model.ts).
 export interface CandidateBackend {
   // `batch` omitted = the most recent batch for that ortho, which is what the
   // UI always wants; the parameter exists so a reviewer can be pointed at an
@@ -27,7 +35,10 @@ export interface CandidateBackend {
   // signature is how a later caller is stopped from quietly writing a verdict
   // whose blindness nobody can reconstruct.
   setVerdict(id: string, verdict: Verdict, opts: VerdictOptions): Promise<void>;
-  clearVerdict(id: string): Promise<void>;
+  // Clears only the CALLER's own verdict. Resolves to the review that is shown
+  // afterwards — another reviewer's newest verdict and box, since reads are
+  // shared — or null when nobody else has judged the candidate.
+  clearVerdict(id: string): Promise<ReviewState | null>;
 }
 
 export type VerdictOptions = { box?: Box; labelsVisible: boolean };
@@ -92,12 +103,24 @@ export class ApiCandidateBackend implements CandidateBackend {
     );
   }
 
-  async clearVerdict(id: string): Promise<void> {
-    await this.call<{ candidate_id: string }>(
+  async clearVerdict(id: string): Promise<ReviewState | null> {
+    const res = await this.call<{ candidate_id: string; shown?: ShownRow | null }>(
       `/api/candidates/${encodeURIComponent(id)}/review`,
       { method: "DELETE" },
     );
+    return shownReview(res.shown ?? null);
   }
+}
+
+// The review row the DELETE route reports as shown after a clear: the verdict
+// and box columns of another reviewer's newest row.
+type ShownRow = Pick<Candidate, "verdict" | "adj_x" | "adj_y" | "adj_w" | "adj_h">;
+
+function shownReview(row: ShownRow | null): ReviewState | null {
+  if (!row || row.verdict == null) return null;
+  // adjustedBox only reads the four adj_* columns; the cast gives it the rest
+  // of the Candidate shape it is typed against.
+  return { verdict: row.verdict, box: adjustedBox(row as Candidate) };
 }
 
 // The shape of the pipeline's hand-off file — the same fixed contract
@@ -202,11 +225,13 @@ export class LocalDevCandidateBackend implements CandidateBackend {
     if (opts.box) this.boxes.set(id, opts.box);
   }
 
-  async clearVerdict(id: string): Promise<void> {
+  async clearVerdict(id: string): Promise<ReviewState | null> {
     this.verdicts.delete(id);
     // The correction lives in the review row, so clearing the verdict drops it
     // too — the same cascade the real DELETE gets for free.
     this.boxes.delete(id);
+    // One session, one reviewer: nobody else's verdict can be uncovered.
+    return null;
   }
 }
 
@@ -240,11 +265,11 @@ export class SerializedCandidateBackend implements CandidateBackend {
     return this.enqueue(id, () => this.inner.setVerdict(id, verdict, opts));
   }
 
-  clearVerdict(id: string): Promise<void> {
+  clearVerdict(id: string): Promise<ReviewState | null> {
     return this.enqueue(id, () => this.inner.clearVerdict(id));
   }
 
-  private enqueue(id: string, run: () => Promise<void>): Promise<void> {
+  private enqueue<T>(id: string, run: () => Promise<T>): Promise<T> {
     const prior = this.chains.get(id) ?? Promise.resolve();
     // The chain swallows rejections so one failed write doesn't strand every
     // later write on that candidate; the promise HANDED BACK still rejects, so

@@ -12,12 +12,13 @@ import { requireUser, sql } from "../../_lib.js";
 //          signed-in user), and optionally MY correction of its box. Upsert, so
 //          re-deciding overwrites my own row.
 // DELETE /api/candidates/:id/review — clear MY verdict, and the correction with
-//          it (they are one row).
+//          it (they are one row). Responds with the review that is shown now:
+//          another reviewer's newest row if there is one, else null.
 //
 // reviewer_id always comes from the verified token, never the body — the same
-// rule huts.labeler_id follows — so one reviewer can neither write nor read
-// another's verdict through this route. That is what keeps a second pass an
-// independent opinion (see scripts/migrations/004-candidates.sql).
+// rule huts.labeler_id follows — so a user can only write or clear their own
+// row. Reads are shared: GET /api/candidates shows every signed-in user the
+// newest verdict on each candidate, whoever gave it.
 //
 // The correction lands in candidate_reviews.adj_* (migration 005), never on the
 // candidate itself: a run's proposals are the immutable thing its precision is
@@ -135,12 +136,28 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       // verdict optimistically, and a reviewer who hits it twice (or whose row
       // was already gone) should not see an error banner for a state that is
       // exactly what they asked for.
-      const rows = await sql()`
+      const db = sql();
+      const rows = await db`
         delete from candidate_reviews
         where candidate_id = ${id} and reviewer_id = ${userId}
         returning candidate_id
       `;
-      res.status(200).json({ candidate_id: id, cleared: rows.length > 0 });
+      // Verdicts are shared on read, so clearing MY row can uncover someone
+      // else's. Hand back what the list route would now show (same ordering
+      // rule), so the client can put it on screen instead of a blank that a
+      // reload would contradict.
+      const shown = await db`
+        select verdict, adj_x, adj_y, adj_w, adj_h
+        from candidate_reviews
+        where candidate_id = ${id}
+        order by reviewed_at desc, reviewer_id desc
+        limit 1
+      `;
+      res.status(200).json({
+        candidate_id: id,
+        cleared: rows.length > 0,
+        shown: shown.length > 0 ? shown[0] : null,
+      });
     } catch (err) {
       res.status(statusForWriteError(err)).json({ error: describeWriteError(err, id) });
     }

@@ -48,8 +48,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     // null through rather than coercing it to 0.
     score: c.score,
     created_at: c.created_at,
-    // Every reviewer's verdict, unlike the blind per-reviewer read path: this
-    // export is the whole point of collecting two independent passes.
+    // Every reviewer's verdict, unlike the reviewer-facing read path, which
+    // shows only the newest one per candidate.
     reviews: (reviewsByCandidate.get(c.id) ?? []).map((r) => ({
       reviewer_id: r.reviewer_id,
       verdict: r.verdict,

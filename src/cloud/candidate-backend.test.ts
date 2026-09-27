@@ -6,7 +6,14 @@ import {
   type CandidateBackend,
   type VerdictOptions,
 } from "./candidate-backend";
-import { adjustedBox, type Box, type Candidate, type CandidateSummary, type Verdict } from "../candidates/model";
+import {
+  adjustedBox,
+  type Box,
+  type Candidate,
+  type CandidateSummary,
+  type ReviewState,
+  type Verdict,
+} from "../candidates/model";
 
 // The offline backend is the one implementation that can be exercised without
 // Clerk and Neon, so it carries the tests for the whole interface's contract:
@@ -216,8 +223,8 @@ class DeferredBackend implements CandidateBackend {
       box ? `set:${id}:${verdict}:${box.x},${box.y},${box.w},${box.h}` : `set:${id}:${verdict}`,
     );
   }
-  clearVerdict(id: string): Promise<void> {
-    return this.defer(`clear:${id}`);
+  clearVerdict(id: string): Promise<ReviewState | null> {
+    return this.defer(`clear:${id}`).then(() => null);
   }
 
   private defer(label: string): Promise<void> {
@@ -444,6 +451,32 @@ describe("ApiCandidateBackend request bodies", () => {
     await backend().clearVerdict("c1");
     expect(calls[0].init.method).toBe("DELETE");
     expect(calls[0].init.body).toBeUndefined();
+  });
+
+  it("reports another reviewer's verdict uncovered by a clear", async () => {
+    // Reads are shared, so clearing MY row can put someone else's newest call
+    // back on screen; the route says which, box included.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          candidate_id: "c1",
+          cleared: true,
+          shown: { verdict: "unsure", adj_x: 1, adj_y: 2, adj_w: 3, adj_h: 4 },
+        }),
+      }) as Response),
+    );
+    expect(await backend().clearVerdict("c1")).toEqual({
+      verdict: "unsure",
+      box: { x: 1, y: 2, w: 3, h: 4 },
+    });
+  });
+
+  it("reports null when a clear uncovers nothing", async () => {
+    stubOk(); // an older route without `shown` reads the same as nobody else
+    expect(await backend().clearVerdict("c1")).toBeNull();
   });
 
   it("asks for no batch, so the route serves the ortho's newest one", async () => {

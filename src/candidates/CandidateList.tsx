@@ -5,10 +5,10 @@ import { verdictLabel, type Candidate } from "./model";
 // HutList. Renders straight off the same `candidates` array the map draws, so a
 // verdict shows up here the moment it is applied, with no fetch of its own.
 //
-// A row shows its position and MY verdict, and nothing else: the pipeline's
-// score never reaches the client (see src/candidates/model.ts), and rank is
-// only rendered as "#n in the queue" — the order is already as much of a hint
-// as a blind reviewer gets.
+// A row shows its position and the current verdict (the newest one, whoever
+// gave it), and nothing else: the pipeline's score never reaches the client
+// (see src/candidates/model.ts), and rank is only rendered as "#n in the
+// queue" — the order is already as much of a hint as a reviewer gets.
 export function CandidateList({
   candidates,
   selectedCandidateId,

@@ -50,20 +50,23 @@ export type Box = { x: number; y: number; w: number; h: number };
 // A candidate as the REVIEWER sees it. Geometry is native pixels of that ortho
 // (origin top-left), the same space huts use.
 //
-// Two fields are deliberately absent, and the API leaves them out of its
-// SELECT rather than the UI dropping them, so they cannot leak by accident:
-//   - `score`: showing the pipeline's own confidence would bias the review.
-//     Rank already orders the queue; that is as much of a hint as a reviewer
-//     gets.
-//   - other reviewers' verdicts: the review is blind, so two passes give a
-//     real agreement measure instead of the second agreeing with the first.
-// `verdict` is THIS reviewer's own call, null until they make one.
+// `score` is deliberately absent, and the API leaves it out of its SELECT
+// rather than the UI dropping it, so it cannot leak by accident: showing the
+// pipeline's own confidence would bias the review. Rank already orders the
+// queue; that is as much of a hint as a reviewer gets.
+//
+// `verdict` is the candidate's CURRENT call: the newest review of any reviewer,
+// null until someone makes one. Verdicts are shared the way hut labels are —
+// one annotator reviews, and anyone signed in sees what she decided. Writes
+// stay per reviewer (one candidate_reviews row each), so the admin export
+// still holds every reviewer's call.
 //
 // x/y/w/h are the box the PIPELINE proposed and never change — that is what a
-// run's precision has to be measured against. adj_* is THIS reviewer's own
-// correction of it (scripts/migrations/005-candidate-box-adjust.sql), null when
-// they have not moved it, and all four are null or all four are set. What to
-// DRAW is neither field on its own: use candidateBox().
+// run's precision has to be measured against. adj_* is the correction that
+// came with that same newest review
+// (scripts/migrations/005-candidate-box-adjust.sql), null when the box was not
+// moved, and all four are null or all four are set. What to DRAW is neither
+// field on its own: use candidateBox().
 export type Candidate = {
   id: string;
   ortho_id: string;
@@ -80,7 +83,7 @@ export type Candidate = {
   adj_h: number | null;
 };
 
-// This reviewer's correction, or null when they have not moved the box. The
+// The current correction, or null when the box has not been moved. The
 // all-or-none check lives in the database too (migration 005); reading all four
 // here means a row that somehow half-set them is treated as uncorrected rather
 // than drawn at a nonsense position.
@@ -90,7 +93,7 @@ export function adjustedBox(candidate: Candidate): Box | null {
   return { x: adj_x, y: adj_y, w: adj_w, h: adj_h };
 }
 
-// The box to draw and to judge: the reviewer's correction when they made one,
+// The box to draw and to judge: the current correction when there is one,
 // the pipeline's proposal otherwise.
 export function candidateBox(candidate: Candidate): Box {
   return (
