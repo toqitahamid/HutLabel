@@ -16,3 +16,4 @@ data
 # pinned by skills-lock.json, which IS committed)
 .agents
 .claude
+skills-lock.json
